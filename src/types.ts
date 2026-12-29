@@ -1,4 +1,6 @@
-export interface WorkflowContext
+import type { GraphContext } from "./primitives/index.ts";
+
+export interface WorkflowContext extends GraphContext<WorkflowContext>
 {
     readonly args: readonly string[];
     readonly signal: AbortSignal;
