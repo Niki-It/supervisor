@@ -8,6 +8,9 @@
         "check": "node src/check.ts",
         "start": "node src/runner.ts"
     },
+    "dependencies": {
+        "vscode-jsonrpc": "8.2.1"
+    },
     "devDependencies": {
         "@types/node": "24.19.4",
         "typescript": "6.0.3"

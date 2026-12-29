@@ -1,6 +1,4 @@
-import type { GraphContext } from "./runtime.ts";
-
-export type InputPort<TContext extends GraphContext<TContext>, TInput> = {
+export type InputPort<TContext, TInput> = {
     readonly block: {
         readonly handle: (
             ctx: TContext,
@@ -10,12 +8,12 @@ export type InputPort<TContext extends GraphContext<TContext>, TInput> = {
     };
 };
 
-export type OutputPort<TContext extends GraphContext<TContext>, TOutput> = {
+export type OutputPort<TContext, TOutput> = {
     target?: InputPort<TContext, TOutput>;
 };
 
 export abstract class Block<
-    TContext extends GraphContext<TContext>,
+    TContext,
     TInput,
     TOutputs extends object
 >
@@ -42,7 +40,7 @@ export abstract class Block<
 }
 
 // Infer the message type from the source; check the target against it.
-export function link<TContext extends GraphContext<TContext>, T>(
+export function link<TContext, T>(
     source: OutputPort<TContext, T>,
     target: InputPort<NoInfer<TContext>, NoInfer<T>>
 ): void
@@ -55,7 +53,7 @@ export function link<TContext extends GraphContext<TContext>, T>(
     source.target = target;
 }
 
-export function unlink<TContext extends GraphContext<TContext>, T>(
+export function unlink<TContext, T>(
     source: OutputPort<TContext, T>
 ): void
 {

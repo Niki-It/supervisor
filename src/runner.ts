@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { typecheck, workflowPath } from "./typecheck.ts";
-import { Runtime } from "./primitives/index.ts";
-import type { Workflow, WorkflowContext } from "./types.ts";
+import { CoreClient } from "./rpc/client.ts";
+import type { Workflow } from "./types.ts";
 
 async function main(): Promise<void>
 {
@@ -11,12 +11,14 @@ async function main(): Promise<void>
     const file = workflowPath(path);
     typecheck(file);
 
-    const { default: workflow } = await import(pathToFileURL(file).href) as { default: Workflow };
+    const { default: workflow } = 
+        await import(pathToFileURL(file).href) as { default: Workflow };
+        
     if (typeof workflow?.run !== "function")
         throw new Error("Expected a default export with a run method");
 
     const controller = new AbortController();
-    const runtime = new Runtime<WorkflowContext>(controller.signal);
+    const rpc = new CoreClient(controller.signal);
     const cancel = () => controller.abort();
 
     process.once("SIGINT", cancel);
@@ -24,8 +26,7 @@ async function main(): Promise<void>
 
     try
     {
-        const result = await workflow.run({ args, signal: controller.signal, runtime });
-        await runtime.whenIdle();
+        const result = await workflow.run({ args, rpc, signal: controller.signal });
         controller.signal.throwIfAborted();
 
         if (result !== undefined) console.log(result);
@@ -37,6 +38,7 @@ async function main(): Promise<void>
     }
     finally
     {
+        rpc.close();
         process.off("SIGINT", cancel);
         process.off("SIGTERM", cancel);
     }

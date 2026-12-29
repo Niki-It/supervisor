@@ -1,7 +1,6 @@
-import type { GraphContext } from "./runtime.ts";
 import { Block } from "./block.ts";
 
-export class NodeBlock<C extends GraphContext<C>, I>
+export class NodeBlock<C, I>
     extends Block<C, I, { output: I }>
 {
     constructor()
@@ -16,11 +15,11 @@ export class NodeBlock<C extends GraphContext<C>, I>
 }
 
 // A Trigger uses the same forwarding behavior as a NodeBlock.
-export class Trigger<C extends GraphContext<C>, I> extends NodeBlock<C, I>
+export class Trigger<C, I> extends NodeBlock<C, I>
 {
 }
 
-export class IfBlock<C extends GraphContext<C>, I> extends Block<C, I, {
+export class IfBlock<C, I> extends Block<C, I, {
     true: I;
     false: I
 }>
@@ -43,7 +42,7 @@ export class IfBlock<C extends GraphContext<C>, I> extends Block<C, I, {
     }
 }
 
-export class Broadcast<C extends GraphContext<C>, I, P extends string>
+export class Broadcast<C, I, P extends string>
     extends Block<C, I, Record<P, I>>
 {
     private readonly names: readonly P[];
@@ -65,7 +64,7 @@ export class Broadcast<C extends GraphContext<C>, I, P extends string>
 }
 
 // Chooses exactly one output, without changing the message.
-export class Router<C extends GraphContext<C>, I, P extends string>
+export class Router<C, I, P extends string>
     extends Block<C, I, Record<P, I>>
 {
     private readonly select: (ctx: C, input: I) => P;
@@ -94,7 +93,7 @@ export class Router<C extends GraphContext<C>, I, P extends string>
 }
 
 // Converts data, without choosing a route.
-export class MapBlock<C extends GraphContext<C>, I, O>
+export class MapBlock<C, I, O>
     extends Block<C, I, { output: O }>
 {
     private readonly map: (ctx: C, input: I) => O;
@@ -113,7 +112,7 @@ export class MapBlock<C extends GraphContext<C>, I, O>
 }
 
 // Terminates a graph branch and passes its payload to a callback.
-export class SinkBlock<C extends GraphContext<C>, I> extends Block<C, I, {}>
+export class SinkBlock<C, I> extends Block<C, I, {}>
 {
     private readonly consume: (ctx: C, input: I) => void;
 

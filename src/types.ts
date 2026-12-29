@@ -1,7 +1,8 @@
-import type { GraphContext } from "./primitives/index.ts";
+import type { RpcClient } from "./rpc/client.ts";
 
-export interface WorkflowContext extends GraphContext<WorkflowContext>
+export interface WorkflowContext
 {
+    readonly rpc: RpcClient;
     readonly args: readonly string[];
     readonly signal: AbortSignal;
 }

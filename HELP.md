@@ -1,57 +1,87 @@
-# TypeScript Workflow
+# Построение графа
 
-Один запуск Node.js выполняет один выбранный сценарий. Сценарии используют общие зависимости проекта. Каталог workflows изначально пуст.
+Создай `Graph<Context>` и передай ему начальное состояние. Все блоки графа получают один и тот же объект через первый аргумент обработчика. В примере автор создаёт черновик, редактор исправляет пробелы, а последний блок сохраняет итоговый текст в `graph.context.result`.
 
-## Команды
-
-Запускай из корня проекта с Node.js 24 и npm. Для установки инструментов проверки выполни `npm ci`. TypeScript нужен и при запуске, устанавливай devDependencies.
-
-| Команда | Действие |
-| --- | --- |
-| `npm run check` | Проверить инфраструктуру в src. |
-| `npm run check -- workflows/name.ts` | Проверить выбранный файл, его зависимости и соответствие контракту без исполнения. |
-| `npm start -- workflows/name.ts arg1 arg2` | Проверить сценарий, загрузить его и вызвать run. |
-
-Замени name.ts именем своего файла. Отдельной сборки нет. Ошибки выводятся в stderr, процесс завершается с ненулевым кодом.
-
-## Правила для автора сценария
-
-- Создавай или редактируй только выбранный файл в workflows. Не меняй src, зависимости и конфигурацию проекта.
-- Импортируй тип через `import type { Workflow } from "../src/types.ts"`. Для файла во вложенном каталоге скорректируй относительный путь.
-- Экспортируй объект по умолчанию с методом `async run(ctx)`. Для проверки типов контекста используй `satisfies Workflow` после объекта.
-- В ctx.args находятся аргументы после имени файла. Для отмены передавай ctx.signal в асинхронные операции и вызывай ctx.signal.throwIfAborted() между этапами. SIGINT и SIGTERM запрашивают кооперативную отмену.
-- Помещай действия внутрь run. Дожидайся завершения асинхронных операций и освобождай ресурсы в finally. Возвращаемое значение выводится через console.log, undefined пропускается.
-- Используй ESM и явные расширения .ts. Избегай синтаксиса, требующего преобразования TypeScript, включая enum и свойства в параметрах конструктора.
-
-Запускай только доверенные файлы. Проверка типов и ограничение пути входного файла не изолируют код. При импорте выполняется код модуля с правами текущего процесса.
-
-## Стандартные блоки
-
-Импортируй блоки из `../src/primitives/index.ts`, а тип `WorkflowContext` из `../src/types.ts`. При каждом запуске runner создаёт отдельный `ctx.runtime`. Для простого сценария допустим обычный код без графа.
-
-| Блок | Назначение |
-| --- | --- |
-| Trigger<C, I> | Вход графа. Передаёт значение на output при dispatch. |
-| NodeBlock<C, I> | Передаёт значение без изменений на output. |
-| MapBlock<C, I, O> | Синхронно преобразует вход функцией (ctx, input) и выдаёт output. |
-| IfBlock<C, I> | Синхронный предикат выбирает outputs.true или outputs.false. |
-| Router<C, I, P> | Принимает список имён и синхронную функцию выбора одного имени. |
-| Broadcast<C, I, P> | Передаёт одно значение на все указанные выходы без копирования. |
-| SinkBlock<C, I> | Завершает ветку. Можно передать асинхронный обработчик. |
-
-C — контекст, I — вход, O — результат, P — объединение имён портов. Пример внутри run(ctx) после импорта Trigger, MapBlock, SinkBlock и link:
+## Полный пример с двумя локальными агентами
 
 ```ts
-const start = new Trigger<WorkflowContext, string>();
-const size = new MapBlock<WorkflowContext, string, number>((_, text) => text.length);
-const finish = new SinkBlock<WorkflowContext, number>((_, n) => console.log(n));
+import { Block, Graph, link } from "../src/primitives/index.ts";
+import type { Workflow } from "../src/types.ts";
 
-link(start.outputs.output, size.input);
-link(size.outputs.output, finish.input);
-ctx.runtime.dispatch(start.input, ctx, ctx.args[0] ?? "");
-await ctx.runtime.whenIdle();
+interface Context
+{
+    result?: string;
+}
+
+// Локальные заглушки агентов. Модель и подключение к Core не нужны.
+async function author(topic: string): Promise<string>
+{
+    return `   Сегодня   разбираем   тему «${topic}»   `;
+}
+
+async function editor(draft: string): Promise<string>
+{
+    return draft.trim().replace(/\s+/gu, " ") + ".";
+}
+
+// Один и тот же блок подходит для любой функции вида строка → Promise<string>.
+class LocalAgent extends Block<Context, string, { output: string }>
+{
+    private readonly call: (input: string) => Promise<string>;
+
+    constructor(call: (input: string) => Promise<string>)
+    {
+        super(["output"]);
+        this.call = call;
+    }
+
+    public async handle(_ctx: Context, input: string)
+    {
+        return { output: await this.call(input) };
+    }
+}
+
+export default {
+    async run(workflow)
+    {
+        const graph = new Graph<Context>({}, workflow.signal);
+
+        const writer = new LocalAgent(author);
+        const reviewer = new LocalAgent(editor);
+        const finish = graph.sink<string>((ctx, text) =>
+        {
+            ctx.result = text;
+        });
+
+        link(writer.outputs.output, reviewer.input);
+        link(reviewer.outputs.output, finish.input);
+
+        // Первый агент сам служит точкой входа в граф.
+        const topic = workflow.args[0] ?? "Как работает граф";
+        await graph.run(writer.input, topic);
+
+        return graph.context.result;
+    }
+} satisfies Workflow;
 ```
 
-У выхода одна связь. Для переподключения вызови `unlink(port)`. Неподключённые выходы пропускаются. Composition группирует существующие входы и выходы. Для собственного блока наследуй Block и возвращай из handle объект с именами активных выходов или Promise такого объекта.
+## Блоки и связи
 
-Перед чтением результатов графа жди `ctx.runtime.whenIdle()`. Не вызывай его из обработчика этого же графа. Runner также дожидается очереди после возврата run. Ошибки веток передаются ожидающему коду после завершения очереди. При отмене новые шаги не запускаются. Уже работающие обработчики должны учитывать ctx.signal. Для циклов задай условие выхода.
+У каждого блока один вход `input` и набор выходов `outputs`. В примере входом графа служит `writer.input`. Выход `writer.outputs.output` передаёт строку на вход редактора. Типы данных на концах связи должны быть совместимы.
+
+| Фабрика | Что делает блок |
+| --- | --- |
+| `graph.trigger<I>()` | Передаёт вход на `output`. Удобен как отдельная точка входа. |
+| `graph.node<I>()` | Передаёт значение без изменений на `output`. |
+| `graph.map<I, O>(transform)` | Синхронно преобразует вход типа I в значение типа O на `output`. |
+| `graph.if<I>(test)` | По результату синхронного предиката выбирает `outputs.true` или `outputs.false`. |
+| `graph.router<I, P>(names, select)` | Синхронно выбирает один выход по имени. |
+| `graph.broadcast<I, P>(names)` | Передаёт одно значение во все ветки без копирования. |
+| `graph.sink<I>(consume)` | Завершает ветку и дожидается результата асинхронного обработчика. |
+
+Для именованных выходов P задай объединение имён. Например, у `graph.broadcast<string, "log" | "save">(["log", "save"])` есть выходы `outputs.log` и `outputs.save`.
+
+- Соединяй порты через `link(выход, вход)`. У каждого выхода одна связь. Для смены связи вызови `unlink(выход)`. Неподключённые выходы пропускаются.
+- Для асинхронного преобразования создай подкласс `Block`, как `LocalAgent` в примере. Передай имена выходов в `super` и верни из `handle` объект со значениями для активных выходов.
+- Для объединения блоков в переиспользуемую часть графа передай существующие порты в `new Composition(inputs, outputs)`.
+- В цикле предусмотри условие выхода. Перед чтением состояния дождись `await graph.run(вход, значение)`. Этот вызов ждёт все свои ветки. Параллельные вызовы на одном графе разделяют контекст.
