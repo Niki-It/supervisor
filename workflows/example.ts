@@ -1,46 +1,62 @@
 import { Block, Graph, link } from "../src/primitives/index.ts";
-import type { Workflow } from "../src/types.ts";
+import type { Workflow, WorkflowContext } from "../src/types.ts";
 
 interface Context
 {
+    core: WorkflowContext["core"];
     result?: string;
 }
 
-// Локальные заглушки агентов. Модель и подключение к Core не нужны.
-async function author(topic: string): Promise<string>
+class AgentStep extends Block<Context, string, { output: string }>
 {
-    return `   Сегодня   разбираем   тему «${topic}»   `;
-}
+    private readonly task: string;
 
-async function editor(draft: string): Promise<string>
-{
-    return draft.trim().replace(/\s+/gu, " ") + ".";
-}
-
-// Один и тот же блок подходит для любой функции вида строка → Promise<string>.
-class LocalAgent extends Block<Context, string, { output: string }>
-{
-    private readonly call: (input: string) => Promise<string>;
-
-    constructor(call: (input: string) => Promise<string>)
+    constructor(task: string)
     {
         super(["output"]);
-        this.call = call;
+        this.task = task;
     }
 
-    public async handle(_ctx: Context, input: string)
+    public async handle(ctx: Context, text: string)
     {
-        return { output: await this.call(input) };
+        const { agents } = ctx.core;
+        const { agentId } = await agents.create({ cwd: process.cwd() });
+
+        try
+        {
+            const result = await agents.run({
+                agentId,
+                input: { task: this.task, text },
+                outputSchema: { type: "string" }
+            });
+
+            if (typeof result !== "string")
+                throw new Error("Expected a text result from agent_run");
+
+            return { output: result };
+        }
+        finally
+        {
+            // Preserve the turn result or error if cleanup fails.
+            await agents.dispose({ agentId }).catch(error =>
+            {
+                console.warn(`Не удалось освободить агента ${agentId}`, error);
+            });
+        }
     }
 }
 
 export default {
     async run(workflow)
     {
-        const graph = new Graph<Context>({}, workflow.signal);
+        const graph = new Graph<Context>({ core: workflow.core }, workflow.signal);
 
-        const writer = new LocalAgent(author);
-        const reviewer = new LocalAgent(editor);
+        const writer = 
+            new AgentStep("Напиши короткий абзац на русском языке по теме из text.");
+
+        const reviewer = 
+            new AgentStep("Отредактируй черновик из text. Верни только итоговый абзац.");
+
         const finish = graph.sink<string>((ctx, text) =>
         {
             ctx.result = text;
@@ -49,7 +65,6 @@ export default {
         link(writer.outputs.output, reviewer.input);
         link(reviewer.outputs.output, finish.input);
 
-        // Первый агент сам служит точкой входа в граф.
         const topic = workflow.args[0] ?? "Как работает граф";
         await graph.run(writer.input, topic);
 

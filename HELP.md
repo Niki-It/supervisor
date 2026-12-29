@@ -2,52 +2,68 @@
 
 Создай `Graph<Context>` и передай ему начальное состояние. Все блоки графа получают один и тот же объект через первый аргумент обработчика. В примере автор создаёт черновик, редактор исправляет пробелы, а последний блок сохраняет итоговый текст в `graph.context.result`.
 
-## Полный пример с двумя локальными агентами
+## Полный пример с двумя агентами Core
+
+Передай в контекст графа `workflow.core`. Каждый блок `AgentStep` создаёт своего агента без начального сообщения. В `agents.run` он передаёт задание и текст одним JSON-объектом. Core добавляет его в ход как пользовательское сообщение. Схему результата модель получает через параметр `value` инструмента `complete_turn`. После завершения хода блок передаёт проверенную строку следующему блоку.
+
+Агенты работают в разных сессиях. Редактор получает черновик через связь графа. В `finally` блок освобождает агента, сохраняя историю в Core.
 
 ```ts
 import { Block, Graph, link } from "../src/primitives/index.ts";
-import type { Workflow } from "../src/types.ts";
+import type { Workflow, WorkflowContext } from "../src/types.ts";
 
 interface Context
 {
+    core: WorkflowContext["core"];
     result?: string;
 }
 
-// Локальные заглушки агентов. Модель и подключение к Core не нужны.
-async function author(topic: string): Promise<string>
+class AgentStep extends Block<Context, string, { output: string }>
 {
-    return `   Сегодня   разбираем   тему «${topic}»   `;
-}
+    private readonly task: string;
 
-async function editor(draft: string): Promise<string>
-{
-    return draft.trim().replace(/\s+/gu, " ") + ".";
-}
-
-// Один и тот же блок подходит для любой функции вида строка → Promise<string>.
-class LocalAgent extends Block<Context, string, { output: string }>
-{
-    private readonly call: (input: string) => Promise<string>;
-
-    constructor(call: (input: string) => Promise<string>)
+    constructor(task: string)
     {
         super(["output"]);
-        this.call = call;
+        this.task = task;
     }
 
-    public async handle(_ctx: Context, input: string)
+    public async handle(ctx: Context, text: string)
     {
-        return { output: await this.call(input) };
+        const { agents } = ctx.core;
+        const { agentId } = await agents.create({ cwd: process.cwd() });
+
+        try
+        {
+            const result = await agents.run({
+                agentId,
+                input: { task: this.task, text },
+                outputSchema: { type: "string" }
+            });
+
+            if (typeof result !== "string")
+                throw new Error("Expected a text result from agent_run");
+
+            return { output: result };
+        }
+        finally
+        {
+            // Preserve the turn result or error if cleanup fails.
+            await agents.dispose({ agentId }).catch(error =>
+            {
+                console.warn(`Не удалось освободить агента ${agentId}`, error);
+            });
+        }
     }
 }
 
 export default {
     async run(workflow)
     {
-        const graph = new Graph<Context>({}, workflow.signal);
+        const graph = new Graph<Context>({ core: workflow.core }, workflow.signal);
 
-        const writer = new LocalAgent(author);
-        const reviewer = new LocalAgent(editor);
+        const writer = new AgentStep("Напиши короткий абзац на русском языке по теме из text.");
+        const reviewer = new AgentStep("Отредактируй черновик из text. Верни только итоговый абзац.");
         const finish = graph.sink<string>((ctx, text) =>
         {
             ctx.result = text;
@@ -56,7 +72,6 @@ export default {
         link(writer.outputs.output, reviewer.input);
         link(reviewer.outputs.output, finish.input);
 
-        // Первый агент сам служит точкой входа в граф.
         const topic = workflow.args[0] ?? "Как работает граф";
         await graph.run(writer.input, topic);
 
@@ -82,6 +97,6 @@ export default {
 Для именованных выходов P задай объединение имён. Например, у `graph.broadcast<string, "log" | "save">(["log", "save"])` есть выходы `outputs.log` и `outputs.save`.
 
 - Соединяй порты через `link(выход, вход)`. У каждого выхода одна связь. Для смены связи вызови `unlink(выход)`. Неподключённые выходы пропускаются.
-- Для асинхронного преобразования создай подкласс `Block`, как `LocalAgent` в примере. Передай имена выходов в `super` и верни из `handle` объект со значениями для активных выходов.
+- Для асинхронного преобразования создай подкласс `Block`, как `AgentStep` в примере. Передай имена выходов в `super` и верни из `handle` объект со значениями для активных выходов.
 - Для объединения блоков в переиспользуемую часть графа передай существующие порты в `new Composition(inputs, outputs)`.
 - В цикле предусмотри условие выхода. Перед чтением состояния дождись `await graph.run(вход, значение)`. Этот вызов ждёт все свои ветки. Параллельные вызовы на одном графе разделяют контекст.

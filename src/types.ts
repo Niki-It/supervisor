@@ -1,8 +1,8 @@
-import type { RpcClient } from "./rpc/client.ts";
+import type { Core } from "./core.ts";
 
 export interface WorkflowContext
 {
-    readonly rpc: RpcClient;
+    readonly core: Core;
     readonly args: readonly string[];
     readonly signal: AbortSignal;
 }

@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { typecheck, workflowPath } from "./typecheck.ts";
 import { CoreClient } from "./rpc/client.ts";
+import { createCore } from "./core.ts";
 import type { Workflow } from "./types.ts";
 
 async function main(): Promise<void>
@@ -11,9 +12,7 @@ async function main(): Promise<void>
     const file = workflowPath(path);
     typecheck(file);
 
-    const { default: workflow } = 
-        await import(pathToFileURL(file).href) as { default: Workflow };
-        
+    const { default: workflow } = await import(pathToFileURL(file).href) as { default: Workflow };
     if (typeof workflow?.run !== "function")
         throw new Error("Expected a default export with a run method");
 
@@ -26,7 +25,8 @@ async function main(): Promise<void>
 
     try
     {
-        const result = await workflow.run({ args, rpc, signal: controller.signal });
+        const result = 
+            await workflow.run({ args, core: createCore(rpc), signal: controller.signal });
         controller.signal.throwIfAborted();
 
         if (result !== undefined) console.log(result);
