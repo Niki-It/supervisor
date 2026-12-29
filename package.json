@@ -6,7 +6,7 @@
     "engines": { "node": ">=24" },
     "scripts": {
         "check": "node src/check.ts",
-        "start": "node src/runner.ts"
+        "start": "node --env-file-if-exists=.env src/runner.ts"
     },
     "dependencies": {
         "vscode-jsonrpc": "8.2.1"
