@@ -1,0 +1,47 @@
+import { pathToFileURL } from "node:url";
+import { typecheck, workflowPath } from "./typecheck.ts";
+import type { Workflow } from "./types.ts";
+
+async function main(): Promise<void>
+{
+    const [path, ...args] = process.argv.slice(2);
+    if (!path) throw new Error("Usage: npm start -- workflows/file.ts [args...]");
+
+    const file = workflowPath(path);
+    typecheck(file);
+
+    const { default: workflow } = await 
+        import(pathToFileURL(file).href) as { default: Workflow };
+        
+    if (typeof workflow?.run !== "function")
+        throw new Error("Expected a default export with a run method");
+
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+
+    process.once("SIGINT", cancel);
+    process.once("SIGTERM", cancel);
+
+    try
+    {
+        const result = await workflow.run({ args, signal: controller.signal });
+        controller.signal.throwIfAborted();
+
+        if (result !== undefined) console.log(result);
+    }
+    finally
+    {
+        process.off("SIGINT", cancel);
+        process.off("SIGTERM", cancel);
+    }
+}
+
+try
+{
+    await main();
+}
+catch (error)
+{
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+}

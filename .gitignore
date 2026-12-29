@@ -1,5 +1,3 @@
-/target/
-/templates/rust/target/
-/workflows/*
-!/workflows/.gitkeep
-/instances/
+node_modules/
+*.tsbuildinfo
+.env
