@@ -1,0 +1,5 @@
+/target/
+/templates/rust/target/
+/workflows/*
+!/workflows/.gitkeep
+/instances/
